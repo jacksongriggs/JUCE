@@ -846,19 +846,19 @@ public:
 
     ~Pimpl()
     {
-        connection.reset();
+        destroyConnection();
     }
 
     bool connect (WebInputStream::Listener* webInputListener, [[maybe_unused]] int numRetries = 0)
     {
         createConnection();
 
-        if (! connection.has_value())
+        if (connection == nullptr)
             return false;
 
         if (! connection->start (owner, webInputListener))
         {
-            connection.reset();
+            destroyConnection();
             return false;
         }
 
@@ -882,7 +882,7 @@ public:
     {
         const ScopedLock lock (createConnectionLock);
 
-        if (connection.has_value())
+        if (connection != nullptr)
             connection->cancel();
 
         hasBeenCancelled = true;
@@ -909,8 +909,8 @@ public:
     int getStatusCode() const                                             { return statusCode; }
 
     //==============================================================================
-    bool isError() const                { return (! connection.has_value() || connection->getHeaders() == nullptr); }
-    int64 getTotalLength()              { return ! connection.has_value() ? -1 : connection->getContentLength(); }
+    bool isError() const                { return (connection == nullptr || connection->getHeaders() == nullptr); }
+    int64 getTotalLength()              { return connection == nullptr ? -1 : connection->getContentLength(); }
     bool isExhausted()                  { return finished; }
     int64 getPosition()                 { return position; }
 
@@ -958,7 +958,7 @@ public:
 private:
     WebInputStream& owner;
     URL url;
-    std::optional<URLConnectionState> connection;
+    std::unique_ptr<URLConnectionState> connection;
     String headers;
     MemoryBlock postData;
     int64 position = 0;
@@ -971,6 +971,19 @@ private:
     CriticalSection createConnectionLock;
     bool hasBeenCancelled = false;
 
+    // Patch Change Control: cancel() calls into the connection under createConnectionLock, from
+    // any thread, so it's moved out under that lock. It's destroyed after the lock is released:
+    // its destructor waits for the session to finish the task, and cancel() mustn't wait for that.
+    void destroyConnection()
+    {
+        std::unique_ptr<URLConnectionState> toDestroy;
+
+        {
+            const ScopedLock lock (createConnectionLock);
+            toDestroy = std::move (connection);
+        }
+    }
+
     void createConnection()
     {
         const ScopedLock lock (createConnectionLock);
@@ -978,7 +991,7 @@ private:
         if (hasBeenCancelled)
             return;
 
-        jassert (! connection.has_value());
+        jassert (connection == nullptr);
 
         NSUniquePtr<NSURL> nsURL { [[NSURL URLWithString: juceStringToNS (url.toString (! addParametersToRequestBody))] retain] };
 
@@ -1035,7 +1048,7 @@ private:
         // Workaround for an Apple bug. See https://github.com/AFNetworking/AFNetworking/issues/2334
         [req.get() HTTPBody];
 
-        connection.emplace (std::move (req), numRedirectsToFollow);
+        connection = std::make_unique<URLConnectionState> (std::move (req), numRedirectsToFollow);
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Pimpl)
