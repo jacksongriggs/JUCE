@@ -810,6 +810,20 @@ public:
         sendMouseEnterExit (ev);
     }
 
+    // Patch Change Control: AppKit asks the view under the mouse for its cursor with cursorUpdate:,
+    // e.g. when the window becomes key or the app activates. NSView's default passes it up to the
+    // window, which sets the arrow behind JUCE's back (JUCE sets a cursor again only when it
+    // changes). Answer with JUCE's own cursor instead.
+    // Out of process (AUHostingService, MainStage) a click that made the window key left the host
+    // showing the arrow while JUCE set the hand on every move; only a real change (off the keys
+    // and back) brought it back. So the host seems to take only a cursor that differs from the
+    // last one sent: show the arrow first, so JUCE's cursor is a change.
+    void redirectCursorUpdate (NSEvent*)
+    {
+        [[NSCursor arrowCursor] set];
+        Desktop::getInstance().getMainMouseSource().forceMouseCursorUpdate();
+    }
+
     static float checkDeviceDeltaReturnValue (float v) noexcept
     {
         // (deviceDeltaX can fail and return NaN, so need to sanity-check the result)
@@ -2218,6 +2232,12 @@ struct JuceNSViewClass final : public NSViewComponentPeerWrapper<ObjCClass<NSVie
             sendSuperclassMessage<void> (self, @selector (updateTrackingAreas));
 
             resetTrackingArea (static_cast<NSView*> (self));
+        });
+
+        // Patch Change Control: see redirectCursorUpdate.
+        addMethod (@selector (cursorUpdate:), [] (id self, SEL, NSEvent* ev)
+        {
+            callOnOwner (self, &NSViewComponentPeer::redirectCursorUpdate, ev);
         });
 
         addMethod (@selector (becomeFirstResponder), [] (id self, SEL)
