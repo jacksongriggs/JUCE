@@ -17,10 +17,10 @@ A new fix means a new tag, so the URL changes and no cached copy goes stale.
 
 | Fix | Where |
 |---|---|
-| Mouse events reach an out-of-process AU view | juce_NSViewComponentPeer_mac.mm |
+| Mouse events reach an out-of-process AU view; hover isn't lost moving between our windows | juce_NSViewComponentPeer_mac.mm |
 | A submenu stays open in a host | juce_PopupMenu.cpp |
 | macOS: a web cancel can't race the connection's destruction | juce_Network_mac.mm |
-| The view answers `cursorUpdate:`; JUCE's cursor shows again after the window becomes key | juce_NSViewComponentPeer_mac.mm |
+| The view answers `cursorUpdate:`; JUCE's cursor shows again after the window becomes key (two commits) | juce_NSViewComponentPeer_mac.mm |
 
 Investigations are in Patch Change Control's `docs/bugs/`.
 
