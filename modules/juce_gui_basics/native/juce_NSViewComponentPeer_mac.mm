@@ -518,7 +518,24 @@ public:
     static bool isWindowAtPoint (NSWindow* w, NSPoint screenPoint)
     {
         if ([NSWindow respondsToSelector: @selector (windowNumberAtPoint:belowWindowWithWindowNumber:)])
-            return [NSWindow windowNumberAtPoint: screenPoint belowWindowWithWindowNumber: 0] == [w windowNumber];
+        {
+            const auto under = [NSWindow windowNumberAtPoint: screenPoint belowWindowWithWindowNumber: 0];
+
+            if (under == [w windowNumber])
+                return true;
+
+            // Patch Change Control: an AU hosted out of process (AUHostingService) draws in a
+            // view-service window that the host shows inside its own plug-in window. The window
+            // server can report the host's window at the point, and the editor then gets no moves
+            // or clicks until the app is switched away and back. In the frame of the service window
+            // (or a child of it), with no window of this process on top, the point is ours.
+            static Class serviceWindow = NSClassFromString (@"NSServiceViewControllerWindow");
+
+            return serviceWindow != nil
+                && ([w isKindOfClass: serviceWindow] || [[w parentWindow] isKindOfClass: serviceWindow])
+                && NSPointInRect (screenPoint, [w frame])
+                && [NSApp windowWithWindowNumber: under] == nil;
+        }
 
         return true;
     }
@@ -767,9 +784,18 @@ public:
                 sendMouseEvent (ev);
         }
         else
-            // moved into another window which overlaps this one, so trigger an exit
-            handleMouseEvent (MouseInputSource::InputSourceType::mouse, MouseInputSource::offscreenMousePos, ModifierKeys::getCurrentModifiers(),
-                              getMousePressure (ev), MouseInputSource::defaultOrientation, getMouseTime (ev));
+        {
+            // Patch Change Control: when neither window is key, a move over one of our windows
+            // can also reach another window of ours, after the first has sent its enter. Only
+            // send the exit if what is under the mouse is in this window; else it undoes the
+            // other window's hover.
+            auto* under = Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+
+            if (under == nullptr || under->getPeer() == this)
+                // moved into another window which overlaps this one, so trigger an exit
+                handleMouseEvent (MouseInputSource::InputSourceType::mouse, MouseInputSource::offscreenMousePos, ModifierKeys::getCurrentModifiers(),
+                                  getMousePressure (ev), MouseInputSource::defaultOrientation, getMouseTime (ev));
+        }
 
         showArrowCursorIfNeeded();
     }
