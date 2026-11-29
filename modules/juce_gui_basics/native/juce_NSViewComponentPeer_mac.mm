@@ -907,6 +907,10 @@ public:
         updateModifiers (ev);
         handleMouseEvent (MouseInputSource::InputSourceType::mouse, getMousePos (ev, view), ModifierKeys::currentModifiers,
                           getMousePressure (ev), MouseInputSource::defaultOrientation, getMouseTime (ev));
+
+        // Patch Change Control: see becomeKey.
+        if ([ev type] == NSEventTypeMouseMoved && std::exchange (cursorMayBeStale, false))
+            showCursorAsChange();
     }
 
     bool handleKeyEvent (NSEvent* ev, bool isKeyDown)
@@ -1306,7 +1310,29 @@ public:
     void becomeKey()
     {
         component.repaint();
+
+        // Patch Change Control: out of process (AUHostingService, MainStage), the host puts up its
+        // own arrow as it makes the window key, after this process's cursorUpdate: answer, and then
+        // takes only a change of cursor: the first click on the editor left the arrow until the
+        // pointer left and came back (Jackson, 17 Nov 2026). Show the arrow, then JUCE's cursor,
+        // on the first move. (A resend 100 ms after becoming key didn't help: the arrow stayed
+        // until the move.)
+        cursorMayBeStale = true;
     }
+
+    // Patch Change Control: see becomeKey. Only while the mouse is over this window's components.
+    void showCursorAsChange()
+    {
+        auto source = Desktop::getInstance().getMainMouseSource();
+
+        if (auto* under = source.getComponentUnderMouse(); under != nullptr && under->getPeer() == this)
+        {
+            [[NSCursor arrowCursor] set];
+            source.forceMouseCursorUpdate();
+        }
+    }
+
+    bool cursorMayBeStale = false;
 
     void resignKey()
     {
