@@ -1586,7 +1586,11 @@ private:
 
         const auto reallyContained = window.reallyContains (localMousePos, true);
 
-        if (! window.doesAnyJuceCompHaveFocus() && ! reallyContained)
+        // Patch Change Control: in a host the plug-in never counts as focused, so this closed a
+        // menu window whenever the mouse wasn't in it. A submenu opens with the mouse still on
+        // its item in the parent, so the whole menu closed at once. Ask about every window of
+        // the menu instead: moving off the menu altogether still closes it.
+        if (! window.doesAnyJuceCompHaveFocus() && ! isOverAny)
         {
             if (timeNow > window.lastFocusedTime + 10)
             {
