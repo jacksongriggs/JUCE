@@ -6,7 +6,7 @@ Upstream JUCE with fixes for plug-ins hosted out of process (MainStage) and a fe
 
 ```cmake
 FetchContent_Declare (JUCE
-    URL https://github.com/jacksongriggs/JUCE/archive/refs/tags/9.0.4-jhg.1.tar.gz
+    URL https://github.com/jacksongriggs/JUCE/archive/refs/tags/9.0.4-jhg.2.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
 FetchContent_MakeAvailable (JUCE)
 ```
@@ -21,6 +21,7 @@ A new fix means a new tag, so the URL changes and no cached copy goes stale.
 | A submenu stays open in a host | juce_PopupMenu.cpp |
 | macOS: a web cancel can't race the connection's destruction | juce_Network_mac.mm |
 | The view answers `cursorUpdate:`; JUCE's cursor shows again after the window becomes key (two commits) | juce_NSViewComponentPeer_mac.mm |
+| macOS: a web view loaded while hidden isn't loaded again when first shown | juce_WebBrowserComponent_mac.mm |
 
 Investigations are in Patch Change Control's `docs/bugs/`.
 
