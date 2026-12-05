@@ -969,7 +969,13 @@ public:
 
         if (browser.isShowing())
         {
-            browser.reloadLastURL();
+            // WKWebView loads while hidden, so only reload a page that was unloaded to the blank
+            // page. Reloading one that is still loaded would load it twice.
+            if (browser.blankPageShown)
+                browser.reloadLastURL();
+            else
+                browser.lastURL.clear();
+
             handleAsyncUpdate();
         }
         else
