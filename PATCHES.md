@@ -6,7 +6,7 @@ Upstream JUCE with fixes for plug-ins hosted out of process (MainStage) and a fe
 
 ```cmake
 FetchContent_Declare (JUCE
-    URL https://github.com/jacksongriggs/JUCE/archive/refs/tags/9.0.4-jhg.2.tar.gz
+    URL https://github.com/jacksongriggs/JUCE/archive/refs/tags/9.0.4-jhg.3.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
 FetchContent_MakeAvailable (JUCE)
 ```
