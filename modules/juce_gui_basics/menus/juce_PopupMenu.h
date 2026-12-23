@@ -182,6 +182,15 @@ public:
         /** True if this menu item should have a tick mark next to it. */
         bool isTicked = false;
 
+        /** True if choosing this item should leave its menu open, as suits a switch or one
+            of a set of choices: its tick changes in place, and more can be changed in one visit.
+
+            Only the Mac main menu (MenuBarModel::setMacMainMenu) honours this. After such an
+            item has run, and whenever MenuBarModel::menuItemsChanged() is called, the ticks,
+            enablement and actions of the open menu are read again from the model.
+        */
+        bool keepsMenuOpen = false;
+
         /** True if this menu item is a separator line. */
         bool isSeparator = false;
 
@@ -193,6 +202,8 @@ public:
 
         /** Sets the isTicked flag (and returns a reference to this item to allow chaining). */
         Item& setTicked (bool shouldBeTicked = true) & noexcept;
+        /** Sets the keepsMenuOpen flag (and returns a reference to this item to allow chaining). */
+        Item& setKeepsMenuOpen (bool shouldKeepMenuOpen = true) & noexcept;
         /** Sets the isEnabled flag (and returns a reference to this item to allow chaining). */
         Item& setEnabled (bool shouldBeEnabled) & noexcept;
         /** Sets the action property (and returns a reference to this item to allow chaining). */
@@ -208,6 +219,8 @@ public:
 
         /** Sets the isTicked flag (and returns a reference to this item to allow chaining). */
         Item&& setTicked (bool shouldBeTicked = true) && noexcept;
+        /** Sets the keepsMenuOpen flag (and returns a reference to this item to allow chaining). */
+        Item&& setKeepsMenuOpen (bool shouldKeepMenuOpen = true) && noexcept;
         /** Sets the isEnabled flag (and returns a reference to this item to allow chaining). */
         Item&& setEnabled (bool shouldBeEnabled) && noexcept;
         /** Sets the action property (and returns a reference to this item to allow chaining). */
@@ -304,11 +317,14 @@ public:
         @param iconToUse            an optional Drawable object to use as the icon to the left of the item.
                                     The menu will take ownership of this drawable object and will
                                     delete it later when no longer needed
+        @param keepsMenuOpen        whether choosing the item leaves the menu open (see
+                                    Item::keepsMenuOpen)
     */
     void addCommandItem (ApplicationCommandManager* commandManager,
                          CommandID commandID,
                          String displayName = {},
-                         std::unique_ptr<Drawable> iconToUse = {});
+                         std::unique_ptr<Drawable> iconToUse = {},
+                         bool keepsMenuOpen = false);
 
     /** Appends a text item with a special colour.
 

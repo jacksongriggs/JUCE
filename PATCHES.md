@@ -22,6 +22,7 @@ A new fix means a new tag, so the URL changes and no cached copy goes stale.
 | macOS: a web cancel can't race the connection's destruction | juce_Network_mac.mm |
 | The view answers `cursorUpdate:`; JUCE's cursor shows again after the window becomes key (two commits) | juce_NSViewComponentPeer_mac.mm |
 | macOS: a web view loaded while hidden isn't loaded again when first shown | juce_WebBrowserComponent_mac.mm |
+| `PopupMenu::Item::keepsMenuOpen`: an item with a tick keeps its menu open, and every tick is read again. The Mac's menu bar only: JUCE's own drawn menus still close | juce_PopupMenu.h, .cpp, juce_MainMenu_mac.mm |
 
 Investigations are in Patch Change Control's `docs/bugs/`.
 

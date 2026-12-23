@@ -146,6 +146,11 @@ public:
     void updateTopLevelMenu (NSMenu* menu)
     {
         NSMenu* superMenu = [menu supermenu];
+
+        // a submenu has this delegate too if it holds an item that keeps it open
+        if (superMenu != getMainMenuBar() || currentModel == nullptr)
+            return;
+
         auto menuNames = currentModel->getMenuBarNames();
         auto indexOfMenu = (int) [superMenu indexOfItemWithSubmenu: menu] - 1;
 
@@ -167,6 +172,7 @@ public:
         if (isOpen)
         {
             defferedUpdateRequested = true;
+            refreshOpenMenus();
             return;
         }
 
@@ -194,9 +200,25 @@ public:
         }
     }
 
+    /** Reads the state of every item again without rebuilding the menus, which would
+        take them from under the pointer. */
+    void refreshOpenMenus()
+    {
+        if (! isOpen || currentModel == nullptr)
+            return;
+
+        auto* menuBar = getMainMenuBar();
+        const auto menuNames = currentModel->getMenuBarNames();
+
+        for (int i = 0; i < menuNames.size() && 1 + i < [menuBar numberOfItems]; ++i)
+            refreshItems ([[menuBar itemAtIndex: 1 + i] submenu], currentModel->getMenuForIndex (i, menuNames[i]));
+    }
+
     void menuCommandInvoked (MenuBarModel*, const ApplicationCommandTarget::InvocationInfo& info) override
     {
-        if ((info.commandFlags & ApplicationCommandInfo::dontTriggerVisualFeedback) == 0
+        // (flashing puts an item into the menu for a moment, which an open one would show)
+        if (! isOpen
+              && (info.commandFlags & ApplicationCommandInfo::dontTriggerVisualFeedback) == 0
               && info.invocationMethod != ApplicationCommandTarget::InvocationInfo::fromKeyPress)
             if (auto* item = findMenuItemWithCommandID (getMainMenuBar(), info.commandID))
                 flashMenuBar ([item menu]);
@@ -294,14 +316,8 @@ public:
                                             keyEquivalent: nsEmptyString()];
 
             [item setTag: topLevelIndex];
-            [item setEnabled: i.isEnabled];
-            [item setState: i.isTicked ? NSControlStateValueOn : NSControlStateValueOff];
             [item setTarget: (id) callback];
-
-            auto* juceItem = new PopupMenu::Item (i);
-            juceItem->customComponent = nullptr;
-
-            [item setRepresentedObject: [createNSObjectFromJuceClass (juceItem) autorelease]];
+            setItemState (item, i);
 
             if (i.commandManager != nullptr)
             {
@@ -323,9 +339,56 @@ public:
                 }
             }
 
+            if (i.keepsMenuOpen)
+            {
+                [item setView: [StayOpenItemView::create (item) autorelease]];
+
+                // this redraws the views as the highlight moves
+                if ([menuToAddTo delegate] == nil)
+                    [menuToAddTo setDelegate: (id<NSMenuDelegate>) callback];
+            }
+
             [menuToAddTo addItem: item];
             [item release];
         }
+    }
+
+    static void setItemState (NSMenuItem* item, const PopupMenu::Item& i)
+    {
+        [item setEnabled: i.isEnabled];
+        [item setState: i.isTicked ? NSControlStateValueOn : NSControlStateValueOff];
+
+        auto* juceItem = new PopupMenu::Item (i);
+        juceItem->customComponent = nullptr;
+
+        [item setRepresentedObject: [createNSObjectFromJuceClass (juceItem) autorelease]];
+    }
+
+    static void refreshItems (NSMenu* menu, const PopupMenu& source)
+    {
+        int index = 0;
+
+        for (PopupMenu::MenuItemIterator iter (source); iter.next() && index < [menu numberOfItems]; ++index)
+        {
+            const auto& i = iter.getItem();
+            auto* item = [menu itemAtIndex: index];
+
+            if (i.isSeparator || i.isSectionHeader || nsStringToJuce ([item title]) != i.text)
+                continue;
+
+            if (i.subMenu != nullptr)
+                refreshItems ([item submenu], *i.subMenu);
+            else if (getJuceClassFromNSObject<PopupMenu::Item> ([item representedObject]) != nullptr)
+                setItemState (item, i);
+        }
+
+        redrawViews (menu);
+    }
+
+    static void redrawViews (NSMenu* menu)
+    {
+        for (NSMenuItem* item in [menu itemArray])
+            [[item view] setNeedsDisplay: YES];
     }
 
     NSMenu* createMenu (const PopupMenu menu,
@@ -529,6 +592,136 @@ private:
     }
 
     //==============================================================================
+    /** Draws an item with PopupMenu::Item::keepsMenuOpen as macOS draws a plain one. Clicking
+        an item that has a view of its own doesn't close the menu. */
+    struct StayOpenItemView final : public ObjCClass<NSView>
+    {
+        static NSView* create (NSMenuItem* item)
+        {
+            static StayOpenItemView cls;
+
+            auto width = textX + [[item title] sizeWithAttributes: getAttributes ([NSColor labelColor])].width + 24;
+
+            if (auto* shortcut = getShortcut (item); [shortcut length] > 0)
+                width += [shortcut sizeWithAttributes: getAttributes ([NSColor labelColor])].width + 24;
+
+            auto* view = [cls.createInstance() initWithFrame: NSMakeRect (0, 0, std::ceil (width), 24)];
+            [view setAutoresizingMask: NSViewWidthSizable];
+            return view;
+        }
+
+    private:
+        StayOpenItemView()  : ObjCClass ("JUCEStayOpenMenuItem_")
+        {
+            addMethod (@selector (drawRect:), [] (id self, SEL, NSRect) { draw (self); });
+            addMethod (@selector (mouseUp:),  [] (id self, SEL, NSEvent*) { activate (self); });
+
+            addMethod (@selector (isAccessibilityElement),  [] (id, SEL) -> BOOL { return YES; });
+            addMethod (@selector (isAccessibilityEnabled),  [] (id self, SEL) -> BOOL { return [[self enclosingMenuItem] isEnabled]; });
+            addMethod (@selector (accessibilityRole),       [] (id, SEL) -> NSAccessibilityRole { return NSAccessibilityCheckBoxRole; });
+            addMethod (@selector (accessibilityLabel),      [] (id self, SEL) -> NSString* { return [[self enclosingMenuItem] title]; });
+            addMethod (@selector (accessibilityValue),      [] (id self, SEL) -> id { return @([[self enclosingMenuItem] state] == NSControlStateValueOn); });
+            addMethod (@selector (accessibilityPerformPress), [] (id self, SEL) -> BOOL { return activate (self); });
+
+            registerClass();
+        }
+
+        static BOOL activate (NSView* self)
+        {
+            auto* item = [self enclosingMenuItem];
+
+            if ([item action] == nullptr || ! [item isEnabled])
+                return NO;
+
+            return [NSApp sendAction: (SEL _Nonnull) [item action] to: [item target] from: item];
+        }
+
+        static void draw (NSView* self)
+        {
+            auto* item = [self enclosingMenuItem];
+            const auto bounds = [self bounds];
+            const auto highlighted = [item isEnabled] && [item isHighlighted];
+
+            if (highlighted)
+            {
+                [[NSColor controlAccentColor] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect (bounds, 5, 0) xRadius: 5 yRadius: 5] fill];
+            }
+
+            auto* colour = highlighted ? [NSColor selectedMenuItemTextColor]
+                                       : [item isEnabled] ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+
+            if ([item state] == NSControlStateValueOn)
+                drawTick (bounds, colour);
+
+            drawText ([item title], bounds, textX, colour);
+
+            if (auto* shortcut = getShortcut (item); [shortcut length] > 0)
+            {
+                const auto x = NSMaxX (bounds) - 14 - [shortcut sizeWithAttributes: getAttributes (colour)].width;
+                drawText (shortcut, bounds, x, highlighted || ! [item isEnabled] ? colour : [NSColor tertiaryLabelColor]);
+            }
+        }
+
+        static void drawTick (NSRect bounds, NSColor* colour)
+        {
+            if (@available (macOS 12.0, *))
+            {
+                auto* config = [[NSImageSymbolConfiguration configurationWithPointSize: [[NSFont menuFontOfSize: 0] pointSize] - 1
+                                                                                weight: NSFontWeightSemibold]
+                                 configurationByApplyingConfiguration: [NSImageSymbolConfiguration configurationWithPaletteColors: @[colour]]];
+
+                auto* tick = [[NSImage imageWithSystemSymbolName: @"checkmark" accessibilityDescription: nil]
+                                imageWithSymbolConfiguration: config];
+
+                [tick drawInRect: NSMakeRect (tickX, (bounds.size.height - [tick size].height) / 2, [tick size].width, [tick size].height)];
+                return;
+            }
+
+            drawText (nsStringLiteral ("\u2713"), bounds, tickX, colour);
+        }
+
+        static void drawText (NSString* text, NSRect bounds, CGFloat x, NSColor* colour)
+        {
+            auto* attributes = getAttributes (colour);
+            [text drawAtPoint: NSMakePoint (x, (bounds.size.height - [text sizeWithAttributes: attributes].height) / 2)
+               withAttributes: attributes];
+        }
+
+        static NSDictionary* getAttributes (NSColor* colour)
+        {
+            return @{ NSFontAttributeName: [NSFont menuFontOfSize: 0], NSForegroundColorAttributeName: colour };
+        }
+
+        static NSString* getShortcut (NSMenuItem* item)
+        {
+            auto* juceItem = getJuceClassFromNSObject<PopupMenu::Item> ([item representedObject]);
+
+            if (juceItem == nullptr || juceItem->commandManager == nullptr)
+                return nsEmptyString();
+
+            const auto key = juceItem->commandManager->getKeyMappings()
+                                     ->getKeyPressesAssignedToCommand (juceItem->itemID)[0];
+
+            if (! key.isValid())
+                return nsEmptyString();
+
+            // in the order macOS shows them, which isn't KeyPress's
+            const auto mods = key.getModifiers();
+            String text;
+            if (mods.isCtrlDown())     text << String::charToString (0x2303);
+            if (mods.isAltDown())      text << String::charToString (0x2325);
+            if (mods.isShiftDown())    text << String::charToString (0x21e7);
+            if (mods.isCommandDown())  text << String::charToString (0x2318);
+
+            return juceStringToNS (text + KeyPress (key.getKeyCode()).getTextDescriptionWithIcons());
+        }
+
+        // where macOS puts a plain item's tick and title (measured on macOS 27)
+        static constexpr CGFloat tickX = 17, textX = 35;
+    };
+
+    //==============================================================================
     struct JuceMenuCallbackClass final : public ObjCClass<NSObject>
     {
         JuceMenuCallbackClass()  : ObjCClass ("JUCEMainMenu_")
@@ -538,8 +731,23 @@ private:
             addMethod (menuItemInvokedSelector, [] (id self, SEL, NSMenuItem* item)
             {
                 if (auto* juceItem = getPopupMenuItem (item))
+                {
+                    const auto keepsMenuOpen = juceItem->keepsMenuOpen;
                     getOwner (self)->invoke (*juceItem, static_cast<int> ([item tag]));
+
+                    if (keepsMenuOpen)
+                        MessageManager::callAsync ([]
+                        {
+                            if (instance != nullptr)
+                                instance->refreshOpenMenus();
+                        });
+                }
             });
+
+            // Tracking areas don't fire while a menu is open, and the menu doesn't redraw
+            // an item's view as the highlight moves on or off it.
+            addMethod (@selector (menu:willHighlightItem:), [] (id, SEL, NSMenu* menu, NSMenuItem*) { redrawViews (menu); });
+            addMethod (@selector (menuDidClose:),           [] (id, SEL, NSMenu* menu)              { redrawViews (menu); });
 
             addMethod (@selector (menuNeedsUpdate:), [] (id self, SEL, NSMenu* menu)
             {

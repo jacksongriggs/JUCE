@@ -1843,6 +1843,7 @@ PopupMenu::Item::Item (const Item& other)
     colour (other.colour),
     isEnabled (other.isEnabled),
     isTicked (other.isTicked),
+    keepsMenuOpen (other.keepsMenuOpen),
     isSeparator (other.isSeparator),
     isSectionHeader (other.isSectionHeader),
     shouldBreakAfter (other.shouldBreakAfter)
@@ -1862,6 +1863,7 @@ PopupMenu::Item& PopupMenu::Item::operator= (const Item& other)
     colour = other.colour;
     isEnabled = other.isEnabled;
     isTicked = other.isTicked;
+    keepsMenuOpen = other.keepsMenuOpen;
     isSeparator = other.isSeparator;
     isSectionHeader = other.isSectionHeader;
     shouldBreakAfter = other.shouldBreakAfter;
@@ -1871,6 +1873,12 @@ PopupMenu::Item& PopupMenu::Item::operator= (const Item& other)
 PopupMenu::Item& PopupMenu::Item::setTicked (bool shouldBeTicked) & noexcept
 {
     isTicked = shouldBeTicked;
+    return *this;
+}
+
+PopupMenu::Item& PopupMenu::Item::setKeepsMenuOpen (bool shouldKeepMenuOpen) & noexcept
+{
+    keepsMenuOpen = shouldKeepMenuOpen;
     return *this;
 }
 
@@ -1913,6 +1921,12 @@ PopupMenu::Item& PopupMenu::Item::setImage (std::unique_ptr<Drawable> newImage) 
 PopupMenu::Item&& PopupMenu::Item::setTicked (bool shouldBeTicked) && noexcept
 {
     isTicked = shouldBeTicked;
+    return std::move (*this);
+}
+
+PopupMenu::Item&& PopupMenu::Item::setKeepsMenuOpen (bool shouldKeepMenuOpen) && noexcept
+{
+    keepsMenuOpen = shouldKeepMenuOpen;
     return std::move (*this);
 }
 
@@ -2017,7 +2031,8 @@ void PopupMenu::addItem (int itemResultID, String itemText, bool isActive,
 void PopupMenu::addCommandItem (ApplicationCommandManager* commandManager,
                                 const CommandID commandID,
                                 String displayName,
-                                std::unique_ptr<Drawable> iconToUse)
+                                std::unique_ptr<Drawable> iconToUse,
+                                const bool keepsMenuOpen)
 {
     jassert (commandManager != nullptr && commandID != 0);
 
@@ -2032,6 +2047,7 @@ void PopupMenu::addCommandItem (ApplicationCommandManager* commandManager,
         i.commandManager = commandManager;
         i.isEnabled = target != nullptr && (info.flags & ApplicationCommandInfo::isDisabled) == 0;
         i.isTicked = (info.flags & ApplicationCommandInfo::isTicked) != 0;
+        i.keepsMenuOpen = keepsMenuOpen;
         i.image = std::move (iconToUse);
         addItem (std::move (i));
     }
