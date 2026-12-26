@@ -156,8 +156,23 @@ public:
     virtual ~AudioIODeviceType();
 
     //==============================================================================
-    /** Creates a CoreAudio device type if it's available on this platform, or returns null. */
-    static AudioIODeviceType* createAudioIODeviceType_CoreAudio();
+    /** Runs a function later, on the thread that uses a type and its devices. */
+    using UpdateDispatcher = std::function<void (std::function<void()>)>;
+
+    /** Creates a CoreAudio device type if it's available on this platform, or returns null.
+
+        On macOS, a dispatcher keeps the type and the devices it makes on a thread of the
+        caller's. The work that follows a change in the system's devices (listing them again,
+        telling the Listeners, restarting an open device) is given to it rather than done on
+        the message thread, so nothing that waits for the audio service runs there.
+
+        The dispatcher may be called from any thread, from several at once, and while the
+        type or a device is being destroyed. It mustn't run the function before returning,
+        nor drop it while the type and its devices are in use, as the next update waits for
+        it. The function must run on the thread that destroys the type and its devices; once
+        they've gone it does nothing.
+    */
+    static AudioIODeviceType* createAudioIODeviceType_CoreAudio (UpdateDispatcher updateDispatcher = {});
     /** Creates an iOS device type if it's available on this platform, or returns null. */
     static AudioIODeviceType* createAudioIODeviceType_iOSAudio();
     /** Creates a WASAPI device type in the specified mode if it's available on this platform, or returns null. */
