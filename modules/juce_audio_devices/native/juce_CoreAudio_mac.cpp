@@ -1892,6 +1892,13 @@ private:
         {
         }
 
+        ~UpdateTrigger() override
+        {
+            // A listener that deletes the owner is still inside update(), which
+            // keeps this alive, and may run what's waiting before it returns.
+            shared->ownerGone = true;
+        }
+
         /** Drops a message waiting for the message thread. A dispatcher's needn't be
             dropped, as it does nothing once this has gone. */
         void cancel()
@@ -1912,7 +1919,7 @@ private:
                 dispatcher ([weak = std::weak_ptr<Shared> (shared)]
                 {
                     // Runs on the thread that destroys the owner, so it can't go meanwhile.
-                    if (const auto s = weak.lock())
+                    if (const auto s = weak.lock(); s != nullptr && ! s->ownerGone)
                     {
                         s->pending = false;
                         s->update();
@@ -1928,6 +1935,7 @@ private:
 
             std::function<void()> update;
             std::atomic<bool> pending { false };
+            bool ownerGone = false; // only for the thread that destroys it
         };
 
         void handleAsyncUpdate() override

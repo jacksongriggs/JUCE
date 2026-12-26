@@ -166,11 +166,14 @@ public:
         telling the Listeners, restarting an open device) is given to it rather than done on
         the message thread, so nothing that waits for the audio service runs there.
 
-        The dispatcher may be called from any thread, from several at once, and while the
-        type or a device is being destroyed. It mustn't run the function before returning,
-        nor drop it while the type and its devices are in use, as the next update waits for
-        it. The function must run on the thread that destroys the type and its devices; once
-        they've gone it does nothing.
+        The dispatcher may be called from any thread (the audio thread too, and several at
+        once), while the type or a device is being made or destroyed, and with locks held
+        that its calls take. So it must return without waiting for the caller's thread, and
+        mustn't throw or run the function itself. It mustn't drop the function while the type
+        and its devices are in use, as the next update waits for it.
+
+        The type and its devices must be made, used and destroyed on the thread that runs
+        the functions, the devices before the type. A function run after that does nothing.
     */
     static AudioIODeviceType* createAudioIODeviceType_CoreAudio (UpdateDispatcher updateDispatcher = {});
     /** Creates an iOS device type if it's available on this platform, or returns null. */
