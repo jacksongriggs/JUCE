@@ -173,7 +173,9 @@ public:
         and its devices are in use, as the next update waits for it.
 
         The type and its devices must be made, used and destroyed on the thread that runs
-        the functions, the devices before the type. A function run after that does nothing.
+        the functions, the devices before the type. A function run after that does nothing. Don't
+        run one from inside a call to the type or a device, nor from a callback one makes: an
+        open device holds a lock then that its own update takes.
     */
     static AudioIODeviceType* createAudioIODeviceType_CoreAudio (UpdateDispatcher updateDispatcher = {});
     /** Creates an iOS device type if it's available on this platform, or returns null. */
