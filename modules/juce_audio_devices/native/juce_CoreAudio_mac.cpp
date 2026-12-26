@@ -1880,10 +1880,78 @@ public:
 private:
     static inline const String aggregateDevicePrefix { "_JucePrivateAggregateDevice_" };
 
+    /** Runs an update later: through a dispatcher where there is one, and
+        otherwise on the message thread. Triggers that come before it has run
+        are one update. */
+    class UpdateTrigger final : private AsyncUpdater
+    {
+    public:
+        UpdateTrigger (std::function<void()> updateIn, AudioIODeviceType::UpdateDispatcher dispatcherIn)
+            : shared (std::make_shared<Shared> (std::move (updateIn))),
+              dispatcher (std::move (dispatcherIn))
+        {
+        }
+
+        ~UpdateTrigger() override
+        {
+            // A listener that deletes the owner is still inside update(), which
+            // keeps this alive, and may run what's waiting before it returns.
+            shared->ownerGone = true;
+        }
+
+        /** Drops a message waiting for the message thread. A dispatcher's needn't be
+            dropped, as it does nothing once this has gone. */
+        void cancel()
+        {
+            cancelPendingUpdate();
+        }
+
+        void trigger()
+        {
+            if (dispatcher == nullptr)
+            {
+                triggerAsyncUpdate();
+                return;
+            }
+
+            if (! shared->pending.exchange (true))
+            {
+                dispatcher ([weak = std::weak_ptr<Shared> (shared)]
+                {
+                    // Runs on the thread that destroys the owner, so it can't go meanwhile.
+                    if (const auto s = weak.lock(); s != nullptr && ! s->ownerGone)
+                    {
+                        s->pending = false;
+                        s->update();
+                    }
+                });
+            }
+        }
+
+    private:
+        struct Shared
+        {
+            explicit Shared (std::function<void()> u) : update (std::move (u)) {}
+
+            std::function<void()> update;
+            std::atomic<bool> pending { false };
+            bool ownerGone = false; // only for the thread that destroys it
+        };
+
+        void handleAsyncUpdate() override
+        {
+            // Kept, as a listener may delete the owner.
+            const auto s = shared;
+            s->update();
+        }
+
+        std::shared_ptr<Shared> shared;
+        const AudioIODeviceType::UpdateDispatcher dispatcher;
+    };
+
     class CoreAudioIODevice final : public AudioIODevice,
                                     private OSStatusHandler,
-                                    private DeviceSetupChangedListener,
-                                    private AsyncUpdater
+                                    private DeviceSetupChangedListener
     {
     public:
         struct Listener
@@ -1894,8 +1962,10 @@ private:
 
         CoreAudioIODevice (const String& devName,
                            std::array<AudioDevice, 2> ioDevicesIn,
-                           Listener* listener)
+                           Listener* listener,
+                           AudioIODeviceType::UpdateDispatcher dispatcher)
             : AudioIODevice (devName, "CoreAudio"),
+              updater ([this] { restartAfterChange(); }, std::move (dispatcher)),
               ioDevices (ioDevicesIn),
               onAnyDevicePropertyChanged (aggregateDevice.createPropertyListener (kAudioDevicePropertyDeviceHasChanged, [&, listener]
               {
@@ -2232,7 +2302,7 @@ private:
             playbackHandler.onError (message);
         }
 
-        void handleAsyncUpdate() final
+        void restartAfterChange()
         {
             JUCE_COREAUDIO_LOG ("Handling device setup changed...");
 
@@ -2259,10 +2329,11 @@ private:
         void deviceSetupChanged() final
         {
             JUCE_COREAUDIO_LOG ("Device setup changed");
-            triggerAsyncUpdate();
+            updater.trigger();
         }
 
         //==============================================================================
+        UpdateTrigger updater; // first, as the listeners below trigger it until they're gone
         std::array<AudioDevice, 2> ioDevices;
         AggregateDeviceDescription description { aggregateDevicePrefix + String ((int) getpid()), ioDevices };
         AggregateAudioDevice aggregateDevice { description.createAggregateAudioDevice() };
@@ -2277,11 +2348,12 @@ private:
 
 public:
     class CoreAudioIODeviceType final : public AudioIODeviceType,
-                                        public CoreAudioIODevice::Listener,
-                                        private AsyncUpdater
+                                        public CoreAudioIODevice::Listener
     {
     public:
-        CoreAudioIODeviceType() : AudioIODeviceType ("CoreAudio")
+        explicit CoreAudioIODeviceType (AudioIODeviceType::UpdateDispatcher dispatcher)
+            : AudioIODeviceType ("CoreAudio"),
+              updateDispatcher (std::move (dispatcher))
         {
             // This removes stale aggregate devices. The private aggregate
             // device stores the pid as part of the name, if the pid does not
@@ -2315,7 +2387,7 @@ public:
 
         ~CoreAudioIODeviceType() override
         {
-            cancelPendingUpdate();
+            updater.cancel();
         }
 
         void scanForDevices() final
@@ -2337,7 +2409,7 @@ public:
                 {
                     JUCE_COREAUDIO_LOG ("Device stream configuration changed");
                     needsRescan = true;
-                    triggerAsyncUpdate();
+                    updater.trigger();
                 }));
 
                 for (auto direction : getAllPlaybackDirections())
@@ -2403,17 +2475,17 @@ public:
             const auto deviceName = outputDeviceName.isEmpty() ? inputDeviceName
                                                                : outputDeviceName;
 
-            return std::make_unique<CoreAudioIODevice> (deviceName, std::array { inputDevice, outputDevice }, this)
+            return std::make_unique<CoreAudioIODevice> (deviceName, std::array { inputDevice, outputDevice }, this, updateDispatcher)
                 .release();
         }
 
         void audioDevicePropertyChanged() final
         {
-            triggerAsyncUpdate();
+            updater.trigger();
         }
 
     private:
-        void handleAsyncUpdate() final
+        void update()
         {
             if (needsRescan.exchange (false))
                 scanForDevices();
@@ -2432,6 +2504,8 @@ public:
             return -1;
         }
 
+        const AudioIODeviceType::UpdateDispatcher updateDispatcher;
+        UpdateTrigger updater { [this] { update(); }, updateDispatcher };
         bool hasScanned = false;
         std::atomic<bool> needsRescan = false;
         std::array<StringArray, 2> deviceNames;
@@ -2441,7 +2515,7 @@ public:
         {
             JUCE_COREAUDIO_LOG ("System device list change detected");
             needsRescan = true;
-            triggerAsyncUpdate();
+            updater.trigger();
         });
     };
 };

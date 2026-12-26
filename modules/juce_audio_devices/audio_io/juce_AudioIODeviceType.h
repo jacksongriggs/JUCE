@@ -156,8 +156,28 @@ public:
     virtual ~AudioIODeviceType();
 
     //==============================================================================
-    /** Creates a CoreAudio device type if it's available on this platform, or returns null. */
-    static AudioIODeviceType* createAudioIODeviceType_CoreAudio();
+    /** Runs a function later, on the thread that uses a type and its devices. */
+    using UpdateDispatcher = std::function<void (std::function<void()>)>;
+
+    /** Creates a CoreAudio device type if it's available on this platform, or returns null.
+
+        On macOS, a dispatcher keeps the type and the devices it makes on a thread of the
+        caller's. The work that follows a change in the system's devices (listing them again,
+        telling the Listeners, restarting an open device) is given to it rather than done on
+        the message thread, so nothing that waits for the audio service runs there.
+
+        The dispatcher may be called from any thread (the audio thread too, and several at
+        once), while the type or a device is being made or destroyed, and with locks held
+        that its calls take. So it must return without waiting for the caller's thread, and
+        mustn't throw or run the function itself. It mustn't drop the function while the type
+        and its devices are in use, as the next update waits for it.
+
+        The type and its devices must be made, used and destroyed on the thread that runs
+        the functions, the devices before the type. A function run after that does nothing. Don't
+        run one from inside a call to the type or a device, nor from a callback one makes: an
+        open device holds a lock then that its own update takes.
+    */
+    static AudioIODeviceType* createAudioIODeviceType_CoreAudio (UpdateDispatcher updateDispatcher = {});
     /** Creates an iOS device type if it's available on this platform, or returns null. */
     static AudioIODeviceType* createAudioIODeviceType_iOSAudio();
     /** Creates a WASAPI device type in the specified mode if it's available on this platform, or returns null. */

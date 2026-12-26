@@ -55,9 +55,9 @@ void AudioIODeviceType::callDeviceChangeListeners()
 
 //==============================================================================
 #if JUCE_MAC
- AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_CoreAudio()  { return new CoreAudioClasses::CoreAudioIODeviceType(); }
+ AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_CoreAudio (UpdateDispatcher d)  { return new CoreAudioClasses::CoreAudioIODeviceType (std::move (d)); }
 #else
- AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_CoreAudio()  { return nullptr; }
+ AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_CoreAudio (UpdateDispatcher)    { return nullptr; }
 #endif
 
 #if JUCE_IOS
